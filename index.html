@@ -350,6 +350,14 @@ body{
 }
 .karst-note .kicon{ flex-shrink:0; font-size:14px;}
 
+.depth-reco{
+  background:rgba(90,159,196,0.1); border:1px solid rgba(90,159,196,0.35);
+  border-radius:9px; padding:10px 12px; margin:10px 0; color:var(--water-300, #9fd0e6); line-height:1.5;
+}
+.depth-reco b{ color:#cfe9f5; }
+.depth-reco .dr-title{ display:flex; align-items:center; gap:8px; margin-bottom:4px; font-size:12.5px;}
+.depth-reco .dr-note{ font-size:11.5px; color:var(--muted);}
+
 .app-footer{
   position:fixed; bottom:8px; right:14px; z-index:960;
   font-size:10px; color:var(--muted); letter-spacing:.2px;
@@ -1086,6 +1094,52 @@ function haversine(lat1,lon1,lat2,lon2){
   return R * 2*Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
 }
 
+/* Estimasi kedalaman bor — heuristik dari indikator permukaan (elevasi, kedekatan air,
+   tipe akuifer wilayah). Bukan pengganti survei geolistrik/hidrogeologi resmi. */
+function estimateDrillDepth(result){
+  const region = REGION_DATA.find(r=>r.id===result.regionId);
+  let lo, hi, basis;
+
+  if(result.isKarst){
+    lo = 50; hi = 105; basis = 'karst';
+    if(result.karstFeature === 'mata air' && result.karstDist!=null && result.karstDist<=500){ lo = 40; hi = 80; }
+  } else if(region && region.aquiferType === 'aquifer-alluvial'){
+    lo = 15; hi = 40; basis = 'alluvial';
+    if(result.wetlandNearby || (result.nearestWaterDist!=null && result.nearestWaterDist<=300)) hi = 30;
+  } else {
+    const e = result.centerElev;
+    if(e==null){ lo=25; hi=60; }
+    else if(e<=15){ lo=15; hi=35; }
+    else if(e<=50){ lo=20; hi=45; }
+    else if(e<=150){ lo=35; hi=70; }
+    else { lo=60; hi=120; }
+    basis = 'generic';
+    if(result.nearestWaterDist!=null){
+      if(result.nearestWaterDist<=200) hi = Math.max(lo+10, Math.round(hi*0.8));
+      else if(result.nearestWaterDist>2000) hi = Math.round(hi*1.25);
+    }
+  }
+
+  const confidence = result.total>=70 ? 'tinggi' : result.total>=40 ? 'sedang' : 'rendah (variasi kedalaman bisa cukup besar)';
+  return { lo, hi, basis, confidence };
+}
+
+function buildDepthRecoHtml(result, compact){
+  const d = estimateDrillDepth(result);
+  let extra;
+  if(d.basis === 'karst'){
+    extra = 'Zona karst: kedalaman produktif sangat bergantung jalur rekahan/gua bawah tanah — rentang ini mengacu studi geolistrik di bagian barat Grobogan (formasi aluvium–batugamping–sedimen Miosen–Pliosen).';
+  } else if(d.basis === 'alluvial'){
+    extra = 'Wilayah dataran aluvial/gambut umumnya memiliki akuifer dangkal yang menyatu dengan sistem sungai/rawa sekitar.';
+  } else {
+    extra = 'Perkiraan awal berdasarkan elevasi lokasi & kedekatan sumber air permukaan di titik ini.';
+  }
+  return `<div class="depth-reco"${compact?' style="padding:8px 10px;margin:8px 0;"':''}>
+    <div class="dr-title">🎯 <b>Estimasi kedalaman bor: ${d.lo}–${d.hi} m</b></div>
+    <div class="dr-note">${extra} Tingkat keyakinan: <b>${d.confidence}</b>. Ini estimasi awal dari indikator permukaan — <b>bukan pengganti survei geolistrik/hidrogeologi</b> untuk kepastian titik &amp; kedalaman akhir sebelum pengeboran.</div>
+  </div>`;
+}
+
 /* ============================================================
    MARKER ICONS
    ============================================================ */
@@ -1162,6 +1216,7 @@ function renderDetailPanel(result, savedId){
     </div>
     <div class="coord-box">Lat: ${result.lat.toFixed(6)} &nbsp;|&nbsp; Lng: ${result.lng.toFixed(6)}${region ? ` &nbsp;|&nbsp; ${region.icon} ${region.name}` : ''}</div>
     ${karstWarning}
+    ${buildDepthRecoHtml(result, false)}
     <div class="factor-list">${factorsHtml}</div>
     <div class="field-group">
       <label>Nama Titik</label>
@@ -1271,6 +1326,7 @@ function buildPointPopupHtml(p){
         </div>
       </div>
       ${karstWarning}
+      ${buildDepthRecoHtml(p, true)}
       ${factorsHtml ? `<div class="factor-list two-col" style="margin-bottom:8px;">${factorsHtml}</div>` : ''}
       ${p.notes ? `<div style="font-size:11px;color:var(--ink-text);margin-bottom:6px;"><b>Catatan:</b> ${escapeHtml(p.notes)}</div>` : ''}
       <div style="font-size:10px;color:var(--muted);font-family:var(--font-mono);margin-bottom:8px;">${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</div>
